@@ -1,6 +1,8 @@
-/* Лист обхода: офлайн-кэш. Страница — сначала сеть (до 3 с), иначе сохранённая копия. Остальное — из кэша с обновлением в фоне. */
-var CACHE='obhod-cache-v1';
+/* Лист обхода: офлайн-кэш. Страница — сначала сеть (до 3 с), иначе сохранённая копия.
+   Шрифты и скрипт Telegram — из кэша с обновлением в фоне. Запросы синхронизации (GitHub) не трогаем. */
+var CACHE='obhod-cache-v2';
 var SHELL=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png'];
+var EXT=/(^|\.)fonts\.googleapis\.com$|(^|\.)fonts\.gstatic\.com$|(^|\.)telegram\.org$/;
 
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){return c.addAll(SHELL);}).then(function(){return self.skipWaiting();}));
@@ -20,6 +22,9 @@ function store(req,res){
 self.addEventListener('fetch',function(e){
   var req=e.request;
   if(req.method!=='GET')return;
+  var url=new URL(req.url);
+  var same=url.origin===self.location.origin;
+  if(!same&&!EXT.test(url.hostname))return;
   if(req.mode==='navigate'){
     e.respondWith(
       Promise.race([fetch(req).then(function(res){

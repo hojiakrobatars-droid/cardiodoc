@@ -279,6 +279,25 @@ input.dname{height:30px;border:1px solid var(--stroke);border-radius:8px;backgro
 .dbtn .fr{font:500 12px var(--f-mono);color:var(--ink-2)}
 .dbtn .fr.free{color:var(--ok)}
 .dbtn .fr.none{color:var(--crit)}
+
+/* diagnosis, own-place transfer, sync */
+.dx{display:flex;align-items:flex-start;gap:7px;width:100%;margin-top:6px;padding:5px 9px;border-radius:9px;background:rgba(255,255,255,.035);border:1px solid var(--stroke);text-align:left;font-size:12.5px;line-height:1.35;color:var(--ink)}
+.dxl{flex:none;font:600 11px/1.6 var(--f-mono);color:var(--accent)}
+.dxt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dx.open .dxt{white-space:pre-wrap;overflow-wrap:anywhere}
+.dxin{height:auto;min-height:92px;padding:8px 10px;line-height:1.35;resize:vertical}
+.trf.own{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
+.owngrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.owngrid .dbtn{justify-content:center;height:38px;padding:0 6px;font-size:13.5px}
+.dbtn.own.on{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
+.ownbox{background:var(--glass);border:1px solid var(--stroke);border-radius:14px;padding:7px 9px;display:grid;gap:7px}
+.ownrow{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px;align-items:start}
+.ownd{font-size:14px;font-weight:600;padding-top:4px}
+.pc.own{background:var(--ok-soft);border-color:var(--ok)}
+.pc.own.done{border-style:solid;opacity:.75}
+.dfoot{width:100%;text-align:left;border-radius:10px}
+.dfoot:hover{background:var(--glass-2)}
+.sdot.off{background:var(--ink-3)}
 </style>
 </head>
 <body>
@@ -391,7 +410,10 @@ function normalize(s){
   if(s.ui.filter==='overdue')s.ui.filter='all';
   s.patients.forEach(function(p){(p.tasks||[]).forEach(function(t){t.due=null;});});
   s.ts=s.ts||0;
-  s.patients.forEach(function(p){
+  s.del=s.del||{};
+  s.patients.forEach(function(p,i){
+    if(!p.c)p.c=i+1;
+    if(typeof p.dx!=='string')p.dx='';
     if(p.sex!=='м'&&p.sex!=='ж')p.sex='';
     if(!p.plan)p.plan=null;
     if(!p.moved)p.moved=null;
@@ -405,17 +427,17 @@ function seed(){
   GROUPS.forEach(function(g){DEF_TASKS[g].forEach(function(t){lib.tasks.push({id:uid(),g:g,t:t});});});
   return normalize({v:1,
     patients:[
-      {id:uid(),name:'Иванов',age:'65',bed:'3',sex:'м',urgent:false,demo:true,notes:'массивные отеки, влажные хрипы в н/о легких, кордарон в/в кап',
+      {id:uid(),name:'Иванов',age:'65',bed:'3',sex:'м',urgent:false,demo:true,dx:'ИБС. Острый передне-перегородочный инфаркт миокарда с подъёмом ST от 17.12. ЧКВ со стентированием ПМЖВ. Осл.: ОСН Killip II. Фон: ГБ III ст., риск 4. СД 2 типа.',notes:'массивные отеки, влажные хрипы в н/о легких, кордарон в/в кап',
         tasks:[mk('Рентген органов грудной клетки'),mk('УЗИ внутренних органов'),mk('Консультация аритмолога',{urgent:true}),mk('Контроль сахара',{due:Math.round((now+3*3600e3)/60000)*60000})]},
       {id:uid(),name:'Петров',age:'58',bed:'7',sex:'м',urgent:false,demo:true,notes:'гемодинамика стабильная, диурез адекватный',
         tasks:[mk('Контроль сахара',{due:Math.round((now-20*60e3)/60000)*60000}),mk('ЭхоКГ',{done:true})]},
       {id:uid(),name:'Сидорова',age:'71',bed:'12',sex:'ж',urgent:false,demo:true,notes:'',
         tasks:[mk('Электролиты K/Mg',{done:true}),mk('Общий анализ крови',{done:true})]}
     ],
-    lib:lib,ui:{sort:'priority',filter:'all'}});
+    lib:lib,ui:{sort:'priority',filter:'all'},seed:true});
 }
 
-var R={view:'pat',q:'',visible:[],openAdd:null,addGroup:GROUPS[0],addTime:{mode:'none',val:''},phr:{},noteOpen:{},menuOpen:null,sheet:null,toast:null,undoSnap:null,focus:null,focusSheet:null,libTab:'tasks',libGroup:'Свои',confirmAll:false,confirmDay:false,deptEdit:false,drawer:false,searchOpen:false,sync:'',storageOK:true,tt:null,st:null};
+var R={view:'pat',q:'',visible:[],openAdd:null,addGroup:GROUPS[0],addTime:{mode:'none',val:''},phr:{},noteOpen:{},dxOpen:{},menuOpen:null,sheet:null,toast:null,undoSnap:null,focus:null,focusSheet:null,libTab:'tasks',libGroup:'Свои',confirmAll:false,confirmDay:false,deptEdit:false,drawer:false,searchOpen:false,sync:'',storageOK:true,tt:null,st:null};
 var S=null;
 
 function load(){
@@ -428,18 +450,78 @@ function load(){
   return null;
 }
 
-/* ---------- storage: localStorage always, Telegram CloudStorage when available ---------- */
+/* ---------- storage: localStorage always; sync with Telegram CloudStorage and/or a private GitHub repo ---------- */
 var TG=window.Telegram&&window.Telegram.WebApp;
 var CS=null;
 try{if(TG&&TG.initData&&TG.isVersionAtLeast('6.9')&&TG.CloudStorage)CS=TG.CloudStorage;}catch(e){}
-var PFX='obhod_',CHUNK=1800;
-var cloud={n:0,timer:null,busy:false,dirty:false,ready:false,pulling:false};
-var SYNCTXT={ok:'Синхронизировано',busy:'Синхронизация…',err:'Ошибка синхронизации'};
-function setSync(s){
-  R.sync=s;
-  Array.prototype.forEach.call(document.querySelectorAll('.sdot'),function(d){d.className='sdot'+(s?' '+s:'');});
-  var el=$('#sync');if(el)el.textContent=SYNCTXT[s]||'Только на этом устройстве';
+var PFX='obhod_',CHUNK=1800,GHK='obhod-gh',GH_DEF_REPO='hojiakrobatars-droid/obhod-data',GH_PATH='obhod.json';
+
+function persistLocal(){
+  try{localStorage.setItem(LS,JSON.stringify(S));}catch(e){R.storageOK=false;$('#banner').hidden=false;}
 }
+
+/* change tracking: every item gets u (last change), removed ids go to S.del */
+var TRK={snap:{},idx:{},q:null};
+function colls(s){return [['p',s.patients],['d',s.depts],['lt',s.lib.tasks],['lp',s.lib.phr]];}
+function ser(x){var u=x.u;x.u=0;var j=JSON.stringify(x);x.u=u;return j;}
+function track(stamp){
+  S.del=S.del||{};
+  colls(S).forEach(function(c){
+    var seen={};
+    c[1].forEach(function(x){
+      seen[x.id]=1;
+      var j=ser(x);
+      if(stamp&&TRK.snap[x.id]!==j)x.u=stamp;
+      TRK.snap[x.id]=j;
+    });
+    if(stamp)Object.keys(TRK.idx[c[0]]||{}).forEach(function(id){if(!seen[id])S.del[id]=stamp;});
+    TRK.idx[c[0]]=seen;
+  });
+  if(stamp&&TRK.q!==null&&TRK.q!==S.qdate)S.qu=stamp;
+  TRK.q=S.qdate;
+}
+function save(){
+  S.ts=Date.now();
+  track(S.ts);
+  delete S.seed;
+  persistLocal();
+  syncSoon();
+}
+function saveSoon(){clearTimeout(R.st);R.st=setTimeout(save,250);}
+
+/* merge two states item by item: newer change wins, deletions win over older changes */
+function mergeCol(a,b,del){
+  var map={},order=[];
+  (a||[]).forEach(function(x){map[x.id]=x;order.push(x.id);});
+  (b||[]).forEach(function(x){
+    var l=map[x.id];
+    if(!l){map[x.id]=x;order.push(x.id);}
+    else if((x.u||0)>(l.u||0))map[x.id]=x;
+  });
+  return order.map(function(id){return map[id];}).filter(function(x){return !(del[x.id]&&del[x.id]>=(x.u||0));});
+}
+function mergeState(L,M){
+  var del={},cut=Date.now()-45*864e5;
+  [L.del||{},M.del||{}].forEach(function(d){Object.keys(d).forEach(function(k){if(d[k]>cut&&(!del[k]||d[k]>del[k]))del[k]=d[k];});});
+  var out={v:1,ui:L.ui,ts:Math.max(L.ts||0,M.ts||0),del:del};
+  out.patients=mergeCol(L.patients,M.patients,del);
+  out.patients.forEach(function(p,i){p._i=i;});
+  out.patients.sort(function(a,b){return ((a.c||0)-(b.c||0))||(a._i-b._i);});
+  out.patients.forEach(function(p){delete p._i;});
+  out.depts=mergeCol(L.depts,M.depts,del);
+  out.lib={tasks:mergeCol(L.lib.tasks,M.lib.tasks,del),phr:mergeCol(L.lib.phr,M.lib.phr,del)};
+  if((M.qu||0)>(L.qu||0)){out.qdate=M.qdate;out.qu=M.qu;}else{out.qdate=L.qdate;out.qu=L.qu||0;}
+  return normalize(JSON.parse(JSON.stringify(out)));
+}
+function content(s){return JSON.stringify({p:s.patients,d:s.depts,l:s.lib,q:s.qdate,qu:s.qu||0,x:s.del||{}});}
+function forRemote(s){return {v:1,ts:s.ts,patients:s.patients,depts:s.depts,lib:s.lib,qdate:s.qdate,qu:s.qu||0,del:s.del||{}};}
+function validState(s){return !!(s&&s.v===1&&Array.isArray(s.patients)&&s.lib&&Array.isArray(s.lib.tasks)&&Array.isArray(s.lib.phr));}
+function isEditing(){
+  var a=document.activeElement;
+  return !!R.sheet||!!(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')&&($('#list').contains(a)||$('#view-tr').contains(a)));
+}
+
+/* remotes */
 function cs(method){
   var args=Array.prototype.slice.call(arguments,1);
   return new Promise(function(res,rej){
@@ -447,11 +529,6 @@ function cs(method){
     try{CS[method].apply(CS,args);}catch(e){rej(e);}
   });
 }
-function persistLocal(){
-  try{localStorage.setItem(LS,JSON.stringify(S));}catch(e){R.storageOK=false;$('#banner').hidden=false;}
-}
-function save(){S.ts=Date.now();persistLocal();cloudPush();}
-function saveSoon(){clearTimeout(R.st);R.st=setTimeout(save,250);}
 function splitJson(json){
   var parts=[],i=0,end,cc;
   while(i<json.length){
@@ -461,52 +538,149 @@ function splitJson(json){
   }
   return parts;
 }
-function cloudPush(){
-  if(!CS||!cloud.ready)return;
-  cloud.dirty=true;setSync('busy');
-  clearTimeout(cloud.timer);cloud.timer=setTimeout(doPush,600);
-}
-function flushCloud(){
-  if(cloud.timer){clearTimeout(cloud.timer);cloud.timer=null;if(cloud.dirty)doPush();}
-}
-function doPush(){
-  cloud.timer=null;
-  if(cloud.busy){cloud.timer=setTimeout(doPush,500);return;}
-  cloud.busy=true;cloud.dirty=false;
-  var json=JSON.stringify(S),ts=S.ts,parts=splitJson(json);
-  var p=Promise.resolve();
-  parts.forEach(function(c,k){p=p.then(function(){return cs('setItem',PFX+k,c);});});
-  p=p.then(function(){return cs('setItem',PFX+'meta',JSON.stringify({ts:ts,n:parts.length,len:json.length}));});
-  p=p.then(function(){
-    if(cloud.n>parts.length){var ks=[];for(var k=parts.length;k<cloud.n;k++)ks.push(PFX+k);return cs('removeItems',ks);}
-  });
-  p.then(function(){cloud.n=parts.length;cloud.busy=false;setSync(cloud.dirty?'busy':'ok');},function(){cloud.busy=false;setSync('err');});
-}
-function isEditing(){
-  var a=document.activeElement;
-  return !!R.sheet||!!(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')&&($('#list').contains(a)||$('#view-tr').contains(a)));
-}
-function cloudPull(){
-  if(!CS||cloud.busy||cloud.dirty||cloud.timer||cloud.pulling)return Promise.resolve();
-  cloud.pulling=true;
-  var startTs=S.ts;
-  var done=function(st){cloud.pulling=false;setSync(st);};
-  return cs('getItem',PFX+'meta').then(function(raw){
-    cloud.ready=true;
-    if(!raw){cloud.n=0;if(S.ts>0){cloud.pulling=false;cloudPush();}else done('ok');return;}
-    var meta=JSON.parse(raw);cloud.n=meta.n;
-    if(meta.ts<=S.ts){if(meta.ts<S.ts){cloud.pulling=false;cloudPush();}else done('ok');return;}
-    var keys=[];for(var k=0;k<meta.n;k++)keys.push(PFX+k);
-    return cs('getItems',keys).then(function(obj){
-      var json='';for(var k=0;k<meta.n;k++)json+=(obj[PFX+k]||'');
-      if(json.length!==meta.len)throw new Error('partial');
-      var s=JSON.parse(json);
-      if(!(s&&s.v===1&&Array.isArray(s.patients)&&s.lib&&Array.isArray(s.lib.tasks)&&Array.isArray(s.lib.phr)))throw new Error('bad');
-      if(S.ts!==startTs||isEditing()){done('ok');return;}
-      var ui=S.ui;S=normalize(s);S.ui=ui||S.ui;S.ts=meta.ts;
-      persistLocal();resort();done('ok');
+var RTG={name:'tg',label:'Облако Telegram',delay:800,n:0,
+  on:function(){return !!CS;},
+  pull:function(){
+    return cs('getItem',PFX+'meta').then(function(raw){
+      if(!raw){RTG.n=0;return null;}
+      var meta=JSON.parse(raw);RTG.n=meta.n;
+      var keys=[];for(var k=0;k<meta.n;k++)keys.push(PFX+k);
+      return cs('getItems',keys).then(function(obj){
+        var json='';for(var k=0;k<meta.n;k++)json+=(obj[PFX+k]||'');
+        if(json.length!==meta.len)throw new Error('partial');
+        var s=JSON.parse(json);
+        if(!validState(s))throw new Error('bad');
+        return s;
+      });
     });
-  }).catch(function(){done('err');});
+  },
+  push:function(s){
+    var json=JSON.stringify(forRemote(s)),parts=splitJson(json);
+    var p=Promise.resolve();
+    parts.forEach(function(c,k){p=p.then(function(){return cs('setItem',PFX+k,c);});});
+    p=p.then(function(){return cs('setItem',PFX+'meta',JSON.stringify({ts:s.ts,n:parts.length,len:json.length}));});
+    return p.then(function(){
+      var old=RTG.n;RTG.n=parts.length;
+      if(old>parts.length){var ks=[];for(var k=parts.length;k<old;k++)ks.push(PFX+k);return cs('removeItems',ks);}
+    });
+  }
+};
+
+function ghCfg(){try{var c=JSON.parse(localStorage.getItem(GHK)||'null');return c&&c.token&&c.repo?c:null;}catch(e){return null;}}
+function ghSetCfg(c){try{if(c)localStorage.setItem(GHK,JSON.stringify(c));else localStorage.removeItem(GHK);}catch(e){}}
+function b64e(str){var b=new TextEncoder().encode(str),s='';for(var i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(s);}
+function b64d(s){var bin=atob(String(s).replace(/\s/g,'')),b=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return new TextDecoder().decode(b);}
+function ghErr(code,msg){var e=new Error(msg||code);e.code=code;return e;}
+function ghFetch(cfg,url,opt){
+  opt=opt||{};
+  opt.cache='no-store';
+  opt.headers={'Authorization':'Bearer '+cfg.token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+  if(opt.body)opt.headers['Content-Type']='application/json';
+  return fetch('https://api.github.com/repos/'+cfg.repo+url,opt).catch(function(){throw ghErr('offline');}).then(function(r){
+    if(r.status===401)throw ghErr('auth');
+    if(r.status===403||r.status===429)return r.text().then(function(t){throw ghErr(/rate limit/i.test(t)?'rate':'forbidden');});
+    return r;
+  });
+}
+var RGH={name:'gh',label:'GitHub',delay:2500,sha:null,
+  on:function(){return !!ghCfg();},
+  pull:function(){
+    var cfg=ghCfg();
+    return ghFetch(cfg,'/contents/'+GH_PATH+'?t='+Date.now()).then(function(r){
+      if(r.status===404){RGH.sha=null;return null;}
+      if(!r.ok)throw ghErr('http','HTTP '+r.status);
+      return r.json().then(function(j){
+        RGH.sha=j.sha;
+        var s=JSON.parse(b64d(j.content||''));
+        if(!validState(s))throw ghErr('bad');
+        return s;
+      });
+    });
+  },
+  push:function(s){
+    var cfg=ghCfg();
+    var body={message:'Обход: синхронизация '+new Date().toISOString().slice(0,16).replace('T',' '),content:b64e(JSON.stringify(forRemote(s)))};
+    if(RGH.sha)body.sha=RGH.sha;
+    return ghFetch(cfg,'/contents/'+GH_PATH,{method:'PUT',body:JSON.stringify(body)}).then(function(r){
+      if(r.status===409||r.status===422)throw ghErr('conflict');
+      if(r.status===404)throw ghErr('norepo');
+      if(!r.ok)throw ghErr('http','HTTP '+r.status);
+      return r.json().then(function(j){RGH.sha=j.content&&j.content.sha||null;});
+    });
+  }
+};
+var REMOTES=[RTG,RGH];
+var GHMSG={offline:'нет сети, отправлю позже',auth:'ключ не подходит или истёк',forbidden:'у ключа нет права записи',norepo:'репозиторий не найден',rate:'GitHub временно ограничил запросы',conflict:'повторяю…',bad:'файл повреждён',partial:'данные не дочитались',http:'ошибка GitHub'};
+
+function syncWith(rm){
+  if(!rm.on())return Promise.resolve();
+  if(rm.busy){rm.again=true;return Promise.resolve();}
+  if(isEditing()){clearTimeout(rm.t);rm.t=setTimeout(function(){syncWith(rm);},4000);return Promise.resolve();}
+  rm.busy=true;rm.again=false;
+  setRemote(rm,'busy');
+  var startTs=S.ts;
+  return rm.pull().then(function(remote){
+    if(S.ts!==startTs||isEditing()){rm.again=true;return 'skip';}
+    var merged;
+    if(!remote){
+      if(S.seed)return 'empty';
+      merged=S;
+    }else if(S.seed){
+      merged=normalize(JSON.parse(JSON.stringify(remote)));merged.ui=S.ui;
+    }else merged=mergeState(S,remote);
+    if(content(merged)!==content(S)){
+      S=merged;delete S.seed;
+      track(0);persistLocal();resort();
+      REMOTES.forEach(function(o){if(o!==rm)syncLater(o,500);});
+    }
+    if(!remote||content(S)!==content(remote))return rm.push(S);
+  }).then(function(){
+    rm.err=null;rm.retried=false;rm.at=Date.now();setRemote(rm,'ok');
+  },function(e){
+    rm.err=(e&&e.code)||'http';
+    if(rm.err==='conflict'&&!rm.retried){rm.retried=true;rm.again=true;}
+    else rm.retried=false;
+    setRemote(rm,rm.err==='offline'?'off':'err');
+  }).then(function(){
+    rm.busy=false;
+    if(rm.again)syncLater(rm,300);
+  });
+}
+function syncLater(rm,ms){clearTimeout(rm.t);rm.t=setTimeout(function(){syncWith(rm);},ms==null?rm.delay:ms);}
+function syncSoon(){REMOTES.forEach(function(rm){if(rm.on()){setRemote(rm,'busy');syncLater(rm);}});}
+function syncNow(){REMOTES.forEach(function(rm){clearTimeout(rm.t);syncWith(rm);});}
+function flushSync(){REMOTES.forEach(function(rm){if(rm.t&&rm.on()){clearTimeout(rm.t);syncWith(rm);}});}
+
+/* status */
+R.rs={};
+function setRemote(rm,st){R.rs[rm.name]=st;setSync();}
+function overall(){
+  var on=REMOTES.filter(function(r){return r.on();});
+  if(!on.length)return '';
+  var sts=on.map(function(r){return R.rs[r.name]||'busy';});
+  if(sts.indexOf('err')>=0)return 'err';
+  if(sts.indexOf('busy')>=0)return 'busy';
+  if(sts.indexOf('off')>=0)return 'off';
+  return 'ok';
+}
+function remoteState(rm){
+  var st=R.rs[rm.name]||'busy';
+  if(st==='ok')return 'синхронизировано'+(rm.at?' '+hm(rm.at):'');
+  if(st==='busy')return 'синхронизация…';
+  return GHMSG[rm.err]||'ошибка';
+}
+function remoteLine(rm){return rm.label+': '+remoteState(rm);}
+function syncSummary(){
+  var on=REMOTES.filter(function(r){return r.on();});
+  if(!on.length)return 'Только на этом устройстве';
+  return on.map(remoteLine).join(' · ');
+}
+var SYNCTXT={};
+function setSync(){
+  var s=overall();R.sync=s;
+  Array.prototype.forEach.call(document.querySelectorAll('.sdot'),function(d){d.className='sdot'+(s?' '+s:'');});
+  var el=$('#sync');if(el)el.textContent=syncSummary();
+  if(R.sheet&&R.sheet.type==='sync'){var st=$('#gh-status');if(st)st.textContent=RGH.on()?remoteState(RGH):'не подключено';}
 }
 
 /* ---------- helpers ---------- */
@@ -541,8 +715,8 @@ function usedBy(d,sex){
   var n=0;
   S.patients.forEach(function(p){
     if(p.sex!==sex)return;
-    if(p.moved){if(p.moved.dept===d.id)n++;}
-    else if(p.plan&&p.plan.dept===d.id)n++;
+    if(p.moved){if(p.moved.dept===d.id&&!p.moved.own)n++;}
+    else if(p.plan&&p.plan.dept===d.id&&!p.plan.own)n++;
   });
   return n;
 }
@@ -584,7 +758,7 @@ function passFilter(p,i){
 function matchQ(p,q){
   if(!q)return true;
   var d=p.plan&&p.plan.dept?deptById(p.plan.dept):null;
-  var hay=[p.name,p.age,p.bed,'койка '+p.bed,p.notes,d?d.name:'',p.plan?'перевод':''].concat(p.tasks.map(function(t){return t.text;})).join(' \n ').toLowerCase();
+  var hay=[p.name,p.age,p.bed,'койка '+p.bed,p.dx,p.notes,d?d.name:'',p.plan?'перевод':'',p.plan&&p.plan.own?'своё место свое место':''].concat(p.tasks.map(function(t){return t.text;})).join(' \n ').toLowerCase();
   return q.split(/\s+/).every(function(w){return hay.indexOf(w)>=0;});
 }
 function computeVisible(now){
@@ -608,11 +782,13 @@ function isStale(){return computeVisible().join('|')!==currentVisible().join('|'
 
 function patientText(p){
   var lines=[p.name+(p.age?' '+p.age:'')+(p.bed?', '+p.bed:'')];
+  if(String(p.dx||'').trim())lines.push('Ds: '+p.dx.trim());
   p.tasks.filter(function(t){return !t.done;}).forEach(function(t){lines.push((t.urgent?'! ':'')+t.text+(t.due?' — '+hm(t.due):''));});
-  if(p.plan){var d=p.plan.dept?deptById(p.plan.dept):null;lines.push(d?('Перевод: '+d.name):'Готов к переводу');}
+  if(p.plan){var d=p.plan.dept?deptById(p.plan.dept):null;lines.push(d?((p.plan.own?'На своё место: ':'Перевод: ')+d.name):'Готов к переводу');}
   if(String(p.notes||'').trim())lines.push('Заметки: '+p.notes.trim());
   return lines.join('\n');
 }
+function ownOf(d){return S.patients.filter(function(p){return p.moved?(p.moved.own&&p.moved.dept===d.id):(p.plan&&p.plan.own&&p.plan.dept===d.id);});}
 function plabel(p){
   var parts=[];if(p.sex)parts.push(p.sex);if(p.bed)parts.push(p.bed);
   return p.name+(parts.length?' ('+parts.join(', ')+')':'');
@@ -621,12 +797,18 @@ function planText(){
   var d=new Date();
   var lines=['План перевода '+pad(d.getDate())+'.'+pad(d.getMonth()+1)];
   S.depts.forEach(function(dp){
-    var ps=S.patients.filter(function(p){return p.moved?p.moved.dept===dp.id:(p.plan&&p.plan.dept===dp.id);});
+    var ps=S.patients.filter(function(p){return p.moved?(p.moved.dept===dp.id&&!p.moved.own):(p.plan&&p.plan.dept===dp.id&&!p.plan.own);});
     if(!dp.f&&!dp.m&&!ps.length)return;
     lines.push(dp.name+' (Ж '+usedBy(dp,'ж')+'/'+dp.f+', М '+usedBy(dp,'м')+'/'+dp.m+')'+(ps.length?': '+ps.map(function(p){return plabel(p)+(p.moved?' ✓':'');}).join(', '):''));
   });
   var pend=activeP().filter(function(p){return p.plan&&!p.plan.dept;});
   if(pend.length)lines.push('Без отделения: '+pend.map(plabel).join(', '));
+  var ownL=[];
+  S.depts.forEach(function(dp){
+    var ps=ownOf(dp);
+    if(ps.length)ownL.push(dp.name+': '+ps.map(function(p){return plabel(p)+(p.moved?' ✓':'');}).join(', '));
+  });
+  if(ownL.length){lines.push('На своё место:');lines=lines.concat(ownL);}
   var nosex=S.patients.filter(function(p){return !p.sex&&(p.moved||(p.plan&&p.plan.dept));});
   if(nosex.length)lines.push('Пол не указан: '+nosex.map(function(p){return p.name;}).join(', '));
   return lines.join('\n');
@@ -691,7 +873,8 @@ function renderDrawer(now){
   h+=ditem('openLib',null,'list','Шаблоны задач и фраз','',false);
   h+=ditem('copyAll',null,'copy','Копировать список','',false);
   h+=ditem('drawerDelAll',null,'trash','Удалить всех пациентов','',false,'danger');
-  h+='<div class="dfoot"><i class="sdot'+(R.sync?' '+R.sync:'')+'"></i><span id="sync">'+(SYNCTXT[R.sync]||'Только на этом устройстве')+'</span></div>';
+  h+=ditem('openSync',null,'refresh','Синхронизация',RGH.on()?'':'<b>выкл</b>',false);
+  h+='<button class="dfoot" data-act="openSync"><i class="sdot'+(R.sync?' '+R.sync:'')+'"></i><span id="sync">'+esc(syncSummary())+'</span></button>';
   var st=el.scrollTop;
   el.innerHTML=h;
   el.scrollTop=st;
@@ -757,6 +940,10 @@ function notesPanelHTML(p){
     +'<div class="nact"><button class="link" data-act="togglePhr">'+(open?'Скрыть фразы':'Фразы')+'</button><button class="link" data-act="closeNote">Свернуть</button></div>'+chips+'</div>';
 }
 function trfChipHTML(p){
+  if(p.plan&&p.plan.dept&&p.plan.own){
+    var od=deptById(p.plan.dept);
+    return '<button class="trf own" data-act="transfer" aria-label="На своё место: '+esc(od?od.name:'?')+'">↩ '+esc(od?od.name:'?')+'</button>';
+  }
   if(p.plan&&p.plan.dept){
     var d=deptById(p.plan.dept);
     var over=!!(d&&p.sex&&freeOf(d,p.sex)<0);
@@ -786,6 +973,7 @@ function cardHTML(p,now){
     +trfChipHTML(p)
     +'<button class="ico sm flag'+(p.urgent?' on':'')+'" data-act="flag" aria-pressed="'+!!p.urgent+'" aria-label="Срочный пациент">'+I.flag+'</button>'
     +'<button class="ico sm" data-act="menu" aria-label="Действия">'+I.dots+'</button></div>'
+    +(String(p.dx||'').trim()?'<button class="dx'+(R.dxOpen[p.id]?' open':'')+'" data-act="dx" aria-expanded="'+!!R.dxOpen[p.id]+'"><span class="dxl">Ds</span><span class="dxt">'+esc(p.dx.trim())+'</span></button>':'')
     +menu
     +(tags?'<div class="tags">'+tags+'</div>':'')
     +(p.tasks.length?'<ul class="tasks">'+p.tasks.map(function(t){return taskHTML(t,now);}).join('')+'</ul>':'')
@@ -824,7 +1012,7 @@ function deptHTML(d){
       +'<span class="val '+cls+'">'+used+'/'+tot+'</span>'
       +'<button data-act="quota" data-sex="'+s+'" data-d="1" aria-label="Больше '+who+' мест, '+esc(d.name)+'">+</button></div>';
   }).join('');
-  var ps=S.patients.filter(function(p){return p.moved?p.moved.dept===d.id:(p.plan&&p.plan.dept===d.id);});
+  var ps=S.patients.filter(function(p){return p.moved?(p.moved.dept===d.id&&!p.moved.own):(p.plan&&p.plan.dept===d.id&&!p.plan.own);});
   var chips=ps.length?'<div class="pchips">'+ps.map(function(p){return pchipHTML(p,p.moved?'done':'');}).join('')+'</div>':'';
   var head=R.deptEdit
     ?'<input class="dname" value="'+esc(d.name)+'" maxlength="24" aria-label="Название отделения"><button class="delbtn" data-act="delDept" aria-label="Удалить отделение '+esc(d.name)+'">'+I.x+'</button>'
@@ -833,8 +1021,9 @@ function deptHTML(d){
 }
 function renderTransfer(now){
   var act=activeP();
-  var plan=act.filter(function(p){return p.plan;});
+  var plan=act.filter(function(p){return p.plan&&!p.plan.own;});
   var pend=plan.filter(function(p){return !p.plan.dept;});
+  var ownN=act.filter(function(p){return p.plan&&p.plan.own;}).length;
   var cnt=function(arr,sex){return arr.filter(function(p){return p.sex===sex;}).length;};
   var fF=0,fM=0;
   S.depts.forEach(function(d){fF+=Math.max(0,freeOf(d,'ж'));fM+=Math.max(0,freeOf(d,'м'));});
@@ -848,12 +1037,18 @@ function renderTransfer(now){
     +'<div class="sumrow"><span>Готовы к переводу</span><span class="sx">'+sx(cnt(plan,'ж'),cnt(plan,'м'))+'</span></div>'
     +'<div class="sumrow"><span>Без отделения</span><span class="sx">'+sx(cnt(pend,'ж'),cnt(pend,'м'))+'</span></div>'
     +'<div class="sumrow"><span>Свободных мест</span><span class="sx">'+sx(fF,fM)+'</span></div>'
+    +'<div class="sumrow"><span>На своё место</span><span class="sx"><b>'+ownN+'</b></span></div>'
     +(movedN?'<div class="sumrow"><span>Переведено сегодня</span><span class="sx"><b>'+movedN+'</b></span></div>':'')
     +(noSex?'<div class="sumrow warn"><span>Пол не указан у '+noSex+' — места не пересчитаны</span></div>':'')
     +'</div>';
   if(pend.length){
     h+='<div class="sechead"><h2>Без отделения</h2></div><div class="pchips">'+pend.map(function(p){return pchipHTML(p,'pend');}).join('')+'</div>';
   }
+  var ownRows=S.depts.map(function(d){
+    var ps=ownOf(d);if(!ps.length)return '';
+    return '<div class="ownrow"><span class="ownd">'+esc(d.name)+'</span><div class="pchips">'+ps.map(function(p){return pchipHTML(p,'own'+(p.moved?' done':''));}).join('')+'</div></div>';
+  }).join('');
+  if(ownRows)h+='<div class="sechead"><h2>На своё место · без выделения мест</h2></div><div class="ownbox">'+ownRows+'</div>';
   h+='<div class="sechead"><h2>Отделения · места</h2><button class="link" data-act="deptEdit">'+(R.deptEdit?'Готово':'Изменить')+'</button></div>';
   h+=S.depts.length?S.depts.map(deptHTML).join(''):'<p class="hint">Отделений нет. Добавьте ниже.</p>';
   h+='<form class="addd" data-form="addDept" autocomplete="off"><input class="inp" id="nd" name="n" placeholder="Новое отделение" maxlength="24" aria-label="Название нового отделения"><button class="btn primary sm" type="button" data-act="submitForm">Добавить</button></form>';
@@ -897,10 +1092,12 @@ function patientSheet(){
   var sx2=function(s,l){return '<button type="button" class="'+(R.sheet.sex===s?'on':'')+'" data-act="sexpick" data-v="'+s+'" aria-pressed="'+(R.sheet.sex===s)+'">'+l+'</button>';};
   return '<div class="shead"><h2>'+(p?'Изменить пациента':'Новый пациент')+'</h2><button class="ico" data-act="closeSheet" aria-label="Закрыть">'+I.x+'</button></div>'
     +'<form data-form="patient" autocomplete="off"><div style="display:grid;gap:9px">'
-    +'<label for="pe-in" class="hint">Фамилия, возраст, койка: например «Иванов 65, 3»</label>'
-    +'<input class="inp" id="pe-in" value="'+esc(v)+'" placeholder="Иванов 65, 3" autocapitalize="words" enterkeyhint="done" maxlength="80">'
+    +'<label for="pe-in" class="hint">ФИО, возраст, койка: например «Иванов Иван Иванович 65, 3»</label>'
+    +'<input class="inp" id="pe-in" value="'+esc(v)+'" placeholder="Иванов Иван Иванович 65, 3" autocapitalize="words" enterkeyhint="next" maxlength="120">'
     +'<div class="pre" id="pe-parse"></div>'
     +'<div class="rowl"><span class="hint">Пол</span><div class="seg" id="pe-sex" role="group" aria-label="Пол">'+sx2('м','Мужской')+sx2('ж','Женский')+'</div></div>'
+    +'<label for="pe-dx" class="hint">Диагноз</label>'
+    +'<textarea class="inp dxin" id="pe-dx" rows="4" placeholder="Основной… Осложнения… Сопутствующие…">'+esc(p?p.dx||'':'')+'</textarea>'
     +'<div class="warnline" id="pe-warn"></div>'
     +'<div class="row"><button type="button" class="btn" data-act="closeSheet">Отмена</button><button type="button" class="btn primary" data-act="submitForm">Сохранить</button></div>'
     +'</div></form>';
@@ -909,7 +1106,7 @@ function renderParse(){
   var el=$('#pe-parse');if(!el)return;
   var r=parseEntry($('#pe-in').value);
   var chip=function(l,v){return '<span class="pchip'+(v?'':' miss')+'"><i>'+l+'</i>'+(v?esc(v):'—')+'</span>';};
-  el.innerHTML=chip('фамилия',r.name)+chip('возраст',r.age)+chip('койка',r.bed);
+  el.innerHTML=chip('ФИО',r.name)+chip('возраст',r.age)+chip('койка',r.bed);
   var selfId=R.sheet&&R.sheet.id||'';
   var other=null;
   if(r.bed){activeP().forEach(function(p){if(p.id!==selfId&&String(p.bed).trim().toLowerCase()===r.bed.toLowerCase())other=p;});}
@@ -923,11 +1120,11 @@ function transferSheet(){
     +['м','ж'].map(function(s){return '<button class="'+(p.sex===s?'on':'')+'" data-act="tsex" data-v="'+s+'" aria-pressed="'+(p.sex===s)+'">'+(s==='м'?'Мужской':'Женский')+'</button>';}).join('')+'</div></div>';
   if(p.moved){
     var d0=deptById(p.moved.dept);
-    h+='<p>Переведён'+(d0?' в '+esc(d0.name):'')+', '+hm(p.moved.ts)+'.</p><div class="row"><button class="btn" data-act="trestore">Вернуть в список</button></div>';
+    h+='<p>Переведён'+(d0?(p.moved.own?' на своё место, ':' в ')+esc(d0.name):'')+', '+hm(p.moved.ts)+'.</p><div class="row"><button class="btn" data-act="trestore">Вернуть в список</button></div>';
     return h;
   }
   h+='<h3>Отделение</h3><div class="dlist">'+S.depts.map(function(d){
-    var cur=!!(p.plan&&p.plan.dept===d.id);
+    var cur=!!(p.plan&&!p.plan.own&&p.plan.dept===d.id);
     var right='';
     if(cur)right='<span class="fr">✓ выбрано</span>';
     else if(!p.sex)right='<span class="fr">—</span>';
@@ -935,6 +1132,10 @@ function transferSheet(){
     return '<button class="dbtn'+(cur?' on':'')+'" data-act="tdept" data-dept="'+d.id+'"><span>'+esc(d.name)+'</span>'+right+'</button>';
   }).join('')+'</div>';
   if(!p.sex)h+='<p class="hint">Укажите пол, чтобы видеть свободные места.</p>';
+  h+='<h3>На своё место · место не нужно</h3><div class="owngrid">'+S.depts.map(function(d){
+    var cur=!!(p.plan&&p.plan.own&&p.plan.dept===d.id);
+    return '<button class="dbtn own'+(cur?' on':'')+'" data-act="town" data-dept="'+d.id+'" aria-pressed="'+cur+'">↩ '+esc(d.name)+'</button>';
+  }).join('')+'</div>';
   h+='<div class="row">';
   if(!p.plan)h+='<button class="btn" data-act="tready">Готов, отделение позже</button>';
   if(p.plan)h+='<button class="btn danger ghost" data-act="tclear">Снять с перевода</button>';
@@ -973,6 +1174,52 @@ function moreHTML(){
   }
   return h+'</div>';
 }
+function syncHTML(){
+  var c=ghCfg();
+  var h='<div class="shead"><h2>Синхронизация</h2><button class="ico" data-act="closeSheet" aria-label="Закрыть">'+I.x+'</button></div>';
+  h+='<p class="hint">Общие данные для приложения на iPhone и Telegram хранятся в твоём закрытом репозитории GitHub. Изменения без сети отправятся, когда сеть появится.</p>';
+  h+='<div class="sumrow"><span>GitHub</span><span class="sx" id="gh-status">'+esc(c?remoteState(RGH):'не подключено')+'</span></div>';
+  if(CS)h+='<div class="sumrow"><span>Облако Telegram</span><span class="sx">'+esc(remoteState(RTG))+'</span></div>';
+  h+='<form data-form="ghForm" autocomplete="off" style="display:grid;gap:8px">'
+    +'<label for="gh-token" class="hint">Ключ доступа (fine-grained token)</label>'
+    +'<input class="inp" id="gh-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="'+(c?'сохранён, оставь пустым':'github_pat_…')+'">'
+    +'<label for="gh-repo" class="hint">Репозиторий</label>'
+    +'<input class="inp" id="gh-repo" autocapitalize="off" spellcheck="false" value="'+esc(c?c.repo:GH_DEF_REPO)+'">'
+    +'<div class="warnline" id="gh-warn"></div>'
+    +'<div class="row">'+(c?'<button type="button" class="btn danger ghost" data-act="ghOff">Отключить</button><button type="button" class="btn" data-act="ghNow">Синхронизировать</button>':'')
+    +'<button type="button" class="btn primary" data-act="ghSave">'+(c?'Сохранить':'Подключить')+'</button></div>'
+    +'</form>';
+  return h;
+}
+function ghSave(){
+  var old=ghCfg();
+  var token=($('#gh-token').value||'').trim()||(old&&old.token)||'';
+  var repo=($('#gh-repo').value||'').trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'').replace(/\/+$/,'');
+  var warn=$('#gh-warn');
+  if(!token){warn.textContent='Вставь ключ доступа.';return;}
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){warn.textContent='Репозиторий в виде владелец/название, например '+GH_DEF_REPO;return;}
+  warn.textContent='Проверяю…';
+  var cfg={token:token,repo:repo};
+  ghFetch(cfg,'').then(function(r){
+    if(r.status===404)throw ghErr('norepo');
+    if(!r.ok)throw ghErr('http','HTTP '+r.status);
+    return r.json();
+  }).then(function(){
+    ghSetCfg(cfg);RGH.sha=null;
+    if(CS)cs('setItem','obhod_ghcfg',JSON.stringify(cfg)).catch(function(){});
+    closeSheet();toast('GitHub подключён, синхронизирую');
+    setSync();syncWith(RGH);
+  }).catch(function(e){
+    var m={offline:'Нет сети. Подключись к интернету и повтори.',auth:'Ключ не подходит или истёк.',norepo:'Репозиторий не найден, или ключу не дан доступ к нему.',forbidden:'Ключу не хватает прав.',rate:'GitHub временно ограничил запросы, попробуй через минуту.'};
+    warn.textContent=m[e&&e.code]||('Ошибка: '+(e&&e.message||e));
+  });
+}
+function ghOff(){
+  ghSetCfg(null);RGH.sha=null;R.rs.gh=null;
+  if(CS)cs('removeItems',['obhod_ghcfg']).catch(function(){});
+  closeSheet();setSync();render();toast('GitHub отключён. Данные остались на устройстве и в репозитории.');
+}
+
 function copyHTML(){
   return '<div class="shead"><h2>Скопируйте вручную</h2><button class="ico" data-act="closeSheet" aria-label="Закрыть">'+I.x+'</button></div>'
     +'<p class="hint">Браузер не дал доступ к буферу обмена. Текст выделен, нажмите «Копировать» в меню телефона.</p>'
@@ -989,6 +1236,7 @@ function renderSheet(keep){
   else if(R.sheet.type==='lib')inner=libHTML();
   else if(R.sheet.type==='more')inner=moreHTML();
   else if(R.sheet.type==='copy')inner=copyHTML();
+  else if(R.sheet.type==='sync')inner=syncHTML();
   root.innerHTML='<div class="overlay" data-act="overlay"><div class="sheet" role="dialog" aria-modal="true">'+inner+'</div></div>';
   if(keep){var sh=$('.sheet');if(sh)sh.scrollTop=st;}
   if(R.sheet.type==='patient'){renderParse();var el=$('#pe-in');el.focus();try{el.setSelectionRange(el.value.length,el.value.length);}catch(e){}}
@@ -1026,12 +1274,13 @@ function savePatient(){
   var r=parseEntry($('#pe-in').value);
   if(!r.name){$('#pe-warn').textContent='Введите фамилию, например: Иванов 65, 3';return;}
   var sex=R.sheet.sex||'';
+  var dxv=($('#pe-dx')?$('#pe-dx').value:'').trim();
   if(R.sheet.id){
     var p=findP(R.sheet.id);
-    if(p){p.name=r.name;p.age=r.age;p.bed=r.bed;p.sex=sex;delete p.demo;}
+    if(p){p.name=r.name;p.age=r.age;p.bed=r.bed;p.sex=sex;p.dx=dxv;delete p.demo;}
     save();closeSheet();render();
   }else{
-    var np={id:uid(),name:r.name,age:r.age,bed:r.bed,sex:sex,urgent:false,notes:'',tasks:[],plan:null,moved:null};
+    var np={id:uid(),c:Date.now(),name:r.name,age:r.age,bed:r.bed,sex:sex,dx:dxv,urgent:false,notes:'',tasks:[],plan:null,moved:null};
     S.patients.push(np);
     R.q='';$('#q').value='';R.searchOpen=false;S.ui.filter='all';
     R.openAdd=np.id;R.addTime={mode:'none',val:''};
@@ -1045,10 +1294,11 @@ function setView(v){
   if(v==='pat')resort();else render();
   window.scrollTo(0,0);
 }
-function pickDept(p,deptId){
+function pickDept(p,deptId,own){
   var d=deptById(deptId);if(!d)return;
-  p.plan={dept:d.id};
+  p.plan=own?{dept:d.id,own:true}:{dept:d.id};
   save();closeSheet();render();
+  if(own){toast(p.name+' ↩ '+d.name+': на своё место');return;}
   if(!p.sex){toast('Пол не указан: места в '+d.name+' не пересчитаны',false,true);return;}
   var fr=freeOf(d,p.sex);
   if(fr<0)toast('В '+d.name+' нет свободных мест ('+UP(p.sex)+'): назначено сверх выделенных',false,true);
@@ -1086,6 +1336,10 @@ document.addEventListener('click',function(e){
       Array.prototype.forEach.call(document.querySelectorAll('#pe-sex button'),function(x){var on=x.dataset.v===R.sheet.sex;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on);});
     }break;
     case 'openLib':closeDrawer();openSheet({type:'lib'});break;
+    case 'openSync':closeDrawer();openSheet({type:'sync'});break;
+    case 'ghSave':ghSave();break;
+    case 'ghOff':ghOff();break;
+    case 'ghNow':syncNow();toast('Синхронизирую…');break;
     case 'openMore':openSheet({type:'more'});break;
     case 'closeSheet':closeSheet();break;
     case 'flag':if(p){p.urgent=!p.urgent;save();render();}break;
@@ -1118,15 +1372,17 @@ document.addEventListener('click',function(e){
     /* transfer */
     case 'transfer':if(p)openSheet({type:'transfer',id:p.id});break;
     case 'tsex':if(sp){sp.sex=(sp.sex===b.dataset.v)?'':b.dataset.v;save();renderSheet(true);render();}break;
-    case 'tdept':if(sp)pickDept(sp,b.dataset.dept);break;
+    case 'tdept':if(sp)pickDept(sp,b.dataset.dept,false);break;
+    case 'town':if(sp)pickDept(sp,b.dataset.dept,true);break;
+    case 'dx':if(p){R.dxOpen[p.id]=!R.dxOpen[p.id];render();}break;
     case 'tready':if(sp){sp.plan={dept:null};save();closeSheet();render();toast(sp.name+': готов к переводу');}break;
     case 'tclear':if(sp){sp.plan=null;save();closeSheet();render();}break;
     case 'tmoved':if(sp&&sp.plan&&sp.plan.dept){
       snap();var dd=deptById(sp.plan.dept);
-      sp.moved={ts:Date.now(),dept:sp.plan.dept};sp.plan=null;
-      save();closeSheet();resort();toast('Переведён: '+sp.name+(dd?' → '+dd.name:''),true);
+      sp.moved={ts:Date.now(),dept:sp.plan.dept,own:!!sp.plan.own};sp.plan=null;
+      save();closeSheet();resort();toast('Переведён: '+sp.name+(dd?(sp.moved.own?' ↩ ':' → ')+dd.name:''),true);
     }break;
-    case 'trestore':if(sp&&sp.moved){sp.plan={dept:sp.moved.dept};sp.moved=null;save();closeSheet();resort();toast('Возвращён в список: '+sp.name);}break;
+    case 'trestore':if(sp&&sp.moved){sp.plan=sp.moved.own?{dept:sp.moved.dept,own:true}:{dept:sp.moved.dept};sp.moved=null;save();closeSheet();resort();toast('Возвращён в список: '+sp.name);}break;
     case 'quota':if(dp){
       var key=b.dataset.sex==='ж'?'f':'m';
       dp[key]=Math.max(0,dp[key]+Number(b.dataset.d));
@@ -1212,6 +1468,7 @@ function handleFormInner(f){
   if(!f)return;
   var kind=f.dataset.form;
   if(kind==='patient'){savePatient();return;}
+  if(kind==='ghForm'){ghSave();return;}
   if(kind==='addTask'){
     var c=f.closest('[data-pid]');var p=c?findP(c.dataset.pid):null;
     if(!p)return;
@@ -1261,17 +1518,21 @@ function init(){
   $('#banner').hidden=R.storageOK;
   S=load();
   if(!S){S=seed();S.ts=0;persistLocal();}
+  track(0);
   Array.prototype.forEach.call(document.querySelectorAll('[data-ico]'),function(el){el.innerHTML=I[el.dataset.ico]||'';});
-  setSync(CS?'busy':'');
+  setSync();
   resort();
   tick();
   setInterval(tick,15000);
-  if(CS){setSync('busy');cloudPull();setInterval(cloudPull,45000);}
+  syncNow();
+  if(CS&&!ghCfg()){cs('getItem','obhod_ghcfg').then(function(v){if(v&&!ghCfg()){try{ghSetCfg(JSON.parse(v));setSync();syncWith(RGH);}catch(e){}}}).catch(function(){});}
+  setInterval(function(){if(!document.hidden)syncNow();},60000);
+  window.addEventListener('online',syncNow);
   document.addEventListener('visibilitychange',function(){
-    if(document.hidden){persistLocal();flushCloud();return;}
-    tick();resort();cloudPull();
+    if(document.hidden){persistLocal();flushSync();return;}
+    tick();resort();syncNow();
   });
-  window.addEventListener('pagehide',function(){persistLocal();flushCloud();});
+  window.addEventListener('pagehide',function(){persistLocal();flushSync();});
 }
 init();
 })();
